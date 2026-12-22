@@ -140,10 +140,14 @@ def trusted_links(urls):
     """Из ссылок, реально присутствующих в материале, оставляет ссылки на статьи доверенных сайтов."""
     out = []
     for u in urls:
-        u = u.strip().rstrip(".,;)")
+        u = html.unescape(u).strip().rstrip(".,;)")
         try:
-            host = (urlparse(u).hostname or "").lower()
+            parsed = urlparse(u)
+            host = (parsed.hostname or "").lower()
         except Exception:
+            continue
+        # только ссылки на конкретную статью: без мусорных символов, не главная и не служебные разделы
+        if re.search(r"[\\<>\s]|&#", u) or parsed.path.strip("/") == "" or parsed.path.endswith("index.php"):
             continue
         if any(host == d or host.endswith("." + d) for d in TRUSTED_LINK_DOMAINS) and u not in out:
             out.append(u)
