@@ -2,10 +2,22 @@ name: Daily Metals Digest
 
 on:
   schedule:
-    # 12:31 UTC = 15:31 МСК, только будни (пн-пт). В сб/вс не запускается.
-    # По понедельникам код сам расширяет окно сбора до 72ч.
-    - cron: "31 12 * * 1-5"
+    # Запуск назначен на 03:17 UTC (06:17 МСК), только будни (пн-пт).
+    # GitHub запускает расписание с большим опозданием (в ноябре-декабре 2026 — обычно 5-11 часов,
+    # иногда больше), поэтому время сдвинуто заранее: выпуск должен выходить днём по Москве, а не ночью.
+    # Окно сбора новостей код считает сам — от прошлого успешного выпуска.
+    - cron: "17 3 * * 1-5"
   workflow_dispatch:
+    inputs:
+      dry_run:
+        description: "Тестовый прогон: показать выпуск в логе, в канал НЕ отправлять и журналы не менять"
+        type: boolean
+        default: false
+
+# два запуска одновременно не идут — иначе они затрут журналы друг друга
+concurrency:
+  group: digest
+  cancel-in-progress: false
 
 permissions:
   contents: write
@@ -27,11 +39,18 @@ jobs:
           AI_BASE_URL: ${{ secrets.AI_BASE_URL }}
           AI_MODEL: ${{ secrets.AI_MODEL }}
           METALS_API_KEY: ${{ secrets.METALS_API_KEY }}
+          DRY_RUN: ${{ inputs.dry_run && '1' || '' }}
         run: python digest.py
       - name: Сохранить журналы и архив обратно в репозиторий
         run: |
           git config user.name "digest-bot"
           git config user.email "bot@users.noreplymail.github.com"
           git add sent.json recent_digests.json last_prices.json digests/ 2>/dev/null || true
-          git commit -m "Обновление журналов дайджеста $(date -u +%Y-%m-%d)" || echo "Нет изменений"
-          git push || echo "Нечего пушить"
+          if git diff --cached --quiet; then
+            echo "Журналы не изменились — сохранять нечего"
+            exit 0
+          fi
+          git commit -m "Обновление журналов дайджеста $(date -u +%Y-%m-%d)"
+          # если в репозиторий за время работы что-то загрузили — подтягиваем и пробуем ещё раз;
+          # если сохранить не удалось, запуск помечается красным (иначе бот «забудет», что уже отправлял)
+          git push || (git pull --rebase && git push)
